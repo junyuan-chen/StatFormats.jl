@@ -47,11 +47,25 @@ function _skip_expansions(io, little, limit)
     end
 end
 
-# Reject encodings outside the numeric and missing ranges during the copy.
 # The file minimum for double is -floatmax(Float64), NOT -_stata_max(Float64).
 _invalid_stata(x::Signed) = x == typemin(typeof(x))
 _invalid_stata(x::Float32) = !isfinite(x) | (x < -_stata_max(Float32))
 _invalid_stata(x::Float64) = !isfinite(x)
+
+# Reduce over contiguous, host-order values rather than the strided input.
+# A missing value must never short-circuit validation of the rest of the slice.
+function _scan(data::Vector{T}, lo::Int, hi::Int) where T
+    @boundscheck checkbounds(data, lo:hi)
+    invalid = false
+    found = false
+    @inbounds @simd for i in lo:hi
+        x = data[i]
+        invalid |= _invalid_stata(x)
+        found |= _stata_missing(x)
+    end
+    invalid && _dta_error("out-of-range numeric value")
+    return found
+end
 
 function _unpack!(col::StataColumn{T}, bytes::Vector{UInt8}, offset::Int,
                   stride::Int, done::Int, rows::Int, little) where T
@@ -59,17 +73,16 @@ function _unpack!(col::StataColumn{T}, bytes::Vector{UInt8}, offset::Int,
     stride >= sizeof(T) && 0 <= offset <= stride - sizeof(T) && rows > 0 &&
         Base.checked_mul(rows, stride) <= length(bytes) || _dta_error("invalid row layout")
     0 <= done <= length(col) - rows || _dta_error("invalid column bounds")
-    invalid = false
     GC.@preserve bytes begin
         p = pointer(bytes) + offset
         @inbounds @simd for i in 1:rows
             x = _ordered(unsafe_load(Ptr{T}(p + (i - 1) * stride)), little)
-            invalid |= _invalid_stata(x)
             col.data[done+i] = x
         end
     end
-    invalid && _dta_error("out-of-range numeric value")
-    return sizeof(T)
+    # The destination bounds above also cover this freshly written slice.
+    found = @inbounds _scan(col.data, done+1, done+rows)
+    return sizeof(T), found
 end
 
 function _read_rows!(io, columns, nobs, stride, little)
@@ -77,17 +90,21 @@ function _read_rows!(io, columns, nobs, stride, little)
     # Dispatch on storage once per column per block, never per cell.
     block = min(nobs, max(1, (128 * 1024) ÷ stride))
     bytes = Vector{UInt8}(undef, block * stride)
+    hasmissing = fill(false, length(columns))
     done = 0
     while done < nobs
         rows = min(block, nobs - done)
         n = rows * stride
         readbytes!(io, bytes, n) == n || _dta_error("truncated observations")
         offset = 0
-        for col in columns
-            offset += _unpack!(col, bytes, offset, stride, done, rows, little)
+        for (j, col) in enumerate(columns)
+            width, found = _unpack!(col, bytes, offset, stride, done, rows, little)
+            hasmissing[j] |= found
+            offset += width
         end
         done += rows
     end
+    return hasmissing
 end
 
 function _read_dta114(io)
@@ -137,9 +154,9 @@ function _read_dta114(io)
         storage[i] = DTA114_STORAGE[j]
         columns[i] = StataColumn(Vector{DTA114_TYPES[j]}(undef, nobs))
     end
-    _read_rows!(io, columns, nobs, stride, little)
+    hasmissing = _read_rows!(io, columns, nobs, stride, little)
     return StataTable(nobs, little ? :little : :big, label, names, storage,
-                      formats, labels, columns, index)
+                      formats, labels, columns, hasmissing, index)
 end
 
 """

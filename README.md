@@ -14,6 +14,7 @@ size(t)                         # (observations, variables)
 t.byteorder, t.label            # :little or :big, dataset label
 t.names, t.storage              # variable names and Stata storage types
 t.formats, t.labels             # display formats and variable labels
+t.hasmissing                    # one flag per column, in file order
 x = Tables.getcolumn(t, 1)      # or Tables.getcolumn(t, :variable_name)
 
 using DataFrames               # optional
@@ -23,13 +24,21 @@ df = DataFrame(t)
 `readstata` accepts strings and local path objects such as
 `FilePathsBase.Path("example.dta")` directly. FilePathsBase is optional.
 
-`StataTable` stores materialized, read-only columns in file order. Each
-column has element type `Union{Missing,T}`, including when no values are
-missing. For `:byte`, `:int`, `:long`, `:float` and `:double`, `T` is
-`Int8`, `Int16`, `Int32`, `Float32` and `Float64`, respectively. The reader
-unpacks blocks of rows into native-width vectors. Indexing interprets missing
-codes without a prescan or separate mask. Names and types are stored at
-runtime, not encoded in the table or Tables.jl schema type.
+The reader unpacks blocks of rows into native-width vectors. It scans each
+newly decoded column slice to validate values and detect missings. For
+`:byte`, `:int`, `:long`, `:float` and `:double`, the numeric type `T` is
+`Int8`, `Int16`, `Int32`, `Float32` and `Float64`, respectively. Names and
+types are stored at runtime, not encoded in the table or Tables.jl schema type.
+
+`Tables.getcolumn` returns the table's mutable `Vector{T}` for a column
+without missing values, including an empty column. Changes affect the table;
+do not resize these vectors or write reserved Stata codes. `t.hasmissing`
+describes the input and is not updated by edits. Columns with missing values
+are read-only wrappers with element type `Union{Missing,T}`.
+
+By default `DataFrame(t)` makes independent writable copies with those same
+element types. To assign `missing` to a column that had no missing values,
+widen it first, for example with `allowmissing!(df, 1)` for column 1.
 
 ## Scope and Limits
 

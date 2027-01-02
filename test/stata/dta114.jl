@@ -90,7 +90,33 @@ end
     end
 end
 
+function checkcolumns114(t, flags)
+    @test t.hasmissing isa Vector{Bool}
+    @test t.hasmissing == flags
+    schema = Tables.schema(t)
+    df = DataFrame(t)
+    @test size(df) == size(t)
+    @test propertynames(df) == schema.names == t.names
+    for (j, T) in enumerate((Int8, Int16, Int32, Float32, Float64))
+        raw = t.columns[j]
+        @test raw isa StatFormats.StataColumn{T}
+        U = flags[j] ? Union{Missing,T} : T
+        col = Tables.getcolumn(t, j)
+        @test col === (flags[j] ? raw : raw.data)
+        @test col === Tables.getcolumn(t, t.names[j]) === Tables.getcolumn(t, U, j, t.names[j])
+        @test schema.types[j] === eltype(col) === U
+        @test df[!, j] isa Vector{U}
+        @test !Base.mightalias(df[!, j], raw.data)
+        @test isequal(df[!, j], col)
+    end
+    return df
+end
+
 @testset "Numeric values and metadata, little=$little" for little in (true, false)
+    empty_table = load114(fixture114(little, []))
+    @test size(empty_table) == (0, 5)
+    checkcolumns114(empty_table, falses(5))
+
     t = load114(fixture114(little, bounds114; pad=0xff))
     @test t isa StataTable
     @test size(t) == (4, 5)
@@ -107,11 +133,9 @@ end
     @test Tables.istable(t) && Tables.columnaccess(t)
     @test Tables.columns(t) === t
     @test Tables.columnnames(t) == t.names
-    @test Tables.schema(t).names == t.names
-    @test Tables.schema(t).types == [Union{Missing,eltype(x)} for x in expected]
-    for (i, name) in enumerate(t.names)
+    checkcolumns114(t, falses(5))
+    for i in eachindex(t.names)
         col = Tables.getcolumn(t, i)
-        @test col === Tables.getcolumn(t, name)
         @test isequal(col, expected[i])
         @test_throws BoundsError col[0]
         @test_throws BoundsError col[5]
@@ -128,25 +152,69 @@ end
     push!(rows, (101, 32741, 2147483621, 0x7f000801, 0x7fe0010000000001),
                 (127, 32767, 2147483647, 0x7f7fffff, 0x7fefffffffffffff))
     tagged = load114(fixture114(little, rows))
-    df = DataFrame(tagged)
-    @test size(df) == (33, 5)
-    @test propertynames(df) == t.names
+    checkcolumns114(tagged, trues(5))
+    @test size(tagged) == (33, 5)
+    @test typeof(Tables.schema(t)) === typeof(Tables.schema(tagged))
     for j in 1:5
         col = Tables.getcolumn(tagged, j)
-        @test eltype(col) === Union{Missing,eltype(expected[j])}
         @test isequal(col[1:4], expected[j])
         @test all(ismissing, col[5:end])
-        @test isequal(df[!, j], col)
-        @test eltype(df[!, j]) === eltype(col)
+        @test_throws BoundsError col[0]
     end
     @test ismissing(first(Iterators.drop(Tables.rows(tagged), 4)).b)
+end
+
+@testset "Missing flags across blocks, little=$little" for little in (true, false)
+    # Two full blocks of 19-byte rows and a partial final block. Only the
+    # first row has missing b/f, only the last has missing l/d, and i is clean.
+    rows = fill(bounds114[3], 14001)
+    rows[1] = (0x65, 0x0001, 0x00000000, 0x7f000801, 0x0000000000000000)
+    rows[end] = (0x00, 0x0002, 0x7fffffff, 0x00000000, 0x7fefffffffffffff)
+    t = load114(fixture114(little, rows))
+    df = checkcolumns114(t, [true, false, true, true, true])
+    for (j, positions) in enumerate(([1], Int[], [length(rows)], [1], [length(rows)]))
+        @test findall(ismissing, Tables.getcolumn(t, j)) == positions
+    end
+    @test ismissing(t.columns[1][1]) && ismissing(t.columns[5][end])
+    @test ismissing(first(Tables.rows(t)).f)
+    @test ismissing(first(Iterators.drop(Tables.rows(t), length(rows)-1)).l)
+
+    # Clean Tables columns alias storage. Default DataFrame copies do not.
+    Tables.getcolumn(t, :i)[1] = 3
+    @test t.columns[2][1] == 3 && df.i[1] == 1
+    df.i[1] = 4
+    @test t.columns[2][1] == 3
+    @test_throws MethodError df.i[1] = missing
+    allowmissing!(df, :i)
+    df.i[1] = missing
+    df.b[1] = 5
+    df.b[2] = missing
+    @test ismissing(df.i[1]) && t.columns[2][1] == 3
+    @test ismissing(t.columns[1][1]) && t.columns[1][2] == 0
+end
+
+@testset "Invalid after missing, little=$little" for little in (true, false)
+    rows = fill(bounds114[3], 14001)
+    rows[1] = (0x65, 0x7fe5, 0x7fffffe5, 0x7f000801, 0x7fefffffffffffff)
+    # One bad word in the same block or in the partial final block.
+    for (j, word) in ((1, 0x80), (2, 0x8000), (3, 0x80000000),
+                      (4, 0xff7fffff), (4, 0x7f800000), (4, 0x7fc00000),
+                      (5, 0xfff0000000000000), (5, 0x7ff8000000000000))
+        for i in (2, length(rows))
+            rows[i] = Base.setindex(bounds114[3], word, j)
+            @test_throws "out-of-range numeric value" load114(fixture114(little, rows))
+            rows[i] = bounds114[3]
+        end
+    end
 end
 
 @testset "Schema changes and partial final block" begin
     a = load114(fixture114(false, []; names=["x"], codes=[0xfd]))
     @test size(a) == (0, 1)
     @test size(DataFrame(a)) == (0, 1)
-    @test Tables.schema(a).types == [Union{Missing,Int32}]
+    @test a.hasmissing == [false]
+    @test Tables.getcolumn(a, 1) === a.columns[1].data
+    @test Tables.schema(a).types == [Int32]
     rows = [(Float64(i), Int16(-i)) for i in 1:14001]
     b = load114(fixture114(true, rows; names=["label", "y"], codes=[0xff, 0xfc]))
     @test typeof(a) === typeof(b) === StataTable
@@ -155,11 +223,13 @@ end
     @test Tables.getcolumn(b, :y) == -1:-1:-14001
 
     # Refuse inconsistent internal ranges before entering the packed load loop.
-    col = Tables.getcolumn(b, :label)
+    col = b.columns[1]
     bytes = zeros(UInt8, 8)
     @test_throws ArgumentError StatFormats._unpack!(col, bytes, 1, 8, 0, 1, true)
     @test_throws ArgumentError StatFormats._unpack!(col, bytes, 0, 8, 0, 2, true)
     @test_throws ArgumentError StatFormats._unpack!(col, bytes, 0, 8, length(col), 1, true)
+    @test_throws BoundsError StatFormats._scan(col.data, 0, 1)
+    @test_throws BoundsError StatFormats._scan(col.data, 1, length(col)+1)
 end
 
 @testset "Expansion bounds, little=$little" for little in (true, false)
