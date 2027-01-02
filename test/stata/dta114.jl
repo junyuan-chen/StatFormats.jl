@@ -1,0 +1,179 @@
+using DataFrames, Tables
+
+# Independent wire words, including the documented on-disk double minimum.
+# No timestamp, unspecified padding or binary files from an external writer.
+const bounds114 = [
+    (0x81, 0x8001, 0x80000001, 0xfeffffff, 0xffefffffffffffff),
+    (0xf3, 0x3039, 0xf8a432eb, 0xbfa00000, 0x3ff0000000000001),
+    (0x00, 0x0000, 0x00000000, 0x80000000, 0x0000000000000000),
+    (0x64, 0x7fe4, 0x7fffffe4, 0x7effffff, 0x7fdfffffffffffff),
+]
+
+function fixture114(little, rows; names=["b", "i", "l", "f", "d"],
+                    codes=0xfb:0xff, expansions=[], pad=0x00)
+    io = IOBuffer()
+    word(x) = write(io, little ? htol(x) : hton(x))
+    field(s, width) = write(io, s, 0x00, fill(pad, width - sizeof(s) - 1))
+    write(io, 0x72, little ? 0x02 : 0x01, 0x01, 0x00)
+    word(Int16(length(names)))
+    word(Int32(length(rows)))
+    field(" Numeric ", 81)
+    write(io, zeros(UInt8, 18))
+    for code in codes
+        write(io, code)
+    end
+    for name in names
+        field(name, 33)
+    end
+    word(Int16(1))
+    word(Int16(0))
+    write(io, fill(pad, 2 * (length(names) - 1)))
+    for name in names
+        field(name == "i" ? "%td" : "%9.0g", 49)
+    end
+    for name in names
+        field(name == "b" ? "yesno" : "", 33)
+    end
+    for name in names
+        field("Label: $name", 81)
+    end
+    for (kind, bytes) in expansions
+        write(io, UInt8(kind))
+        word(Int32(length(bytes)))
+        write(io, bytes)
+    end
+    write(io, zeros(UInt8, 5))
+    for row in rows, x in row
+        word(x)
+    end
+    return take!(io)
+end
+
+function load114(bytes)
+    mktempdir() do dir
+        path = joinpath(dir, "test.dta")
+        write(path, bytes)
+        @inferred readstata(path)
+    end
+end
+
+@testset "Numeric values and metadata, little=$little" for little in (true, false)
+    t = load114(fixture114(little, bounds114; pad=0xff))
+    @test t isa StataTable
+    @test size(t) == (4, 5)
+    @test t.byteorder == (little ? :little : :big)
+    @test t.label == " Numeric "
+    @test t.names == [:b, :i, :l, :f, :d]
+    @test t.storage == [:byte, :int, :long, :float, :double]
+    @test t.formats == ["%9.0g", "%td", "%9.0g", "%9.0g", "%9.0g"]
+    @test t.labels == ["Label: $name" for name in "bilfd"]
+    expected = (Int8[-127, -13, 0, 100], Int16[-32767, 12345, 0, 32740],
+                Int32[-2147483647, -123456789, 0, 2147483620],
+                Float32[-floatmax(Float32)/2, -1.25, -0.0, floatmax(Float32)/2],
+                [-floatmax(Float64), nextfloat(1.0), 0.0, floatmax(Float64)/2])
+    @test Tables.istable(t) && Tables.columnaccess(t)
+    @test Tables.columns(t) === t
+    @test Tables.columnnames(t) == t.names
+    @test Tables.schema(t).names == t.names
+    @test Tables.schema(t).types == [Union{Missing,eltype(x)} for x in expected]
+    for (i, name) in enumerate(t.names)
+        col = Tables.getcolumn(t, i)
+        @test col === Tables.getcolumn(t, name)
+        @test isequal(col, expected[i])
+        @test_throws BoundsError col[0]
+        @test_throws BoundsError col[5]
+    end
+    @test_throws KeyError Tables.getcolumn(t, :unknown)
+    @test_throws BoundsError Tables.getcolumn(t, 6)
+
+    rows = copy(bounds114)
+    for k in 0:26
+        push!(rows, (101+k, 32741+k, 2147483621+k, 0x7f000000 + (k << 11),
+                     0x7fe0000000000000 + (Int64(k) << 40)))
+    end
+    # Unnamed finite values between .a and .b, and beyond .z.
+    push!(rows, (101, 32741, 2147483621, 0x7f000801, 0x7fe0010000000001),
+                (127, 32767, 2147483647, 0x7f7fffff, 0x7fefffffffffffff))
+    tagged = load114(fixture114(little, rows))
+    df = DataFrame(tagged)
+    @test size(df) == (33, 5)
+    @test propertynames(df) == t.names
+    for j in 1:5
+        col = Tables.getcolumn(tagged, j)
+        @test eltype(col) === Union{Missing,eltype(expected[j])}
+        @test isequal(col[1:4], expected[j])
+        @test all(ismissing, col[5:end])
+        @test isequal(df[!, j], col)
+        @test eltype(df[!, j]) === eltype(col)
+    end
+    @test ismissing(first(Iterators.drop(Tables.rows(tagged), 4)).b)
+end
+
+@testset "Schema changes and partial final block" begin
+    a = load114(fixture114(false, []; names=["x"], codes=[0xfd]))
+    @test size(a) == (0, 1)
+    @test size(DataFrame(a)) == (0, 1)
+    @test Tables.schema(a).types == [Union{Missing,Int32}]
+    rows = [(Float64(i), Int16(-i)) for i in 1:14001]
+    b = load114(fixture114(true, rows; names=["label", "y"], codes=[0xff, 0xfc]))
+    @test typeof(a) === typeof(b) === StataTable
+    @test typeof(Tables.schema(a)) === typeof(Tables.schema(b))
+    @test Tables.getcolumn(b, :label) == 1:14001
+    @test Tables.getcolumn(b, :y) == -1:-1:-14001
+
+    # Refuse inconsistent internal ranges before entering the packed load loop.
+    col = Tables.getcolumn(b, :label)
+    bytes = zeros(UInt8, 8)
+    @test_throws ArgumentError StatFormats._unpack!(col, bytes, 1, 8, 0, 1, true)
+    @test_throws ArgumentError StatFormats._unpack!(col, bytes, 0, 8, 0, 2, true)
+    @test_throws ArgumentError StatFormats._unpack!(col, bytes, 0, 8, length(col), 1, true)
+end
+
+@testset "Expansion bounds, little=$little" for little in (true, false)
+    characteristic = [0x62; zeros(UInt8, 32); 0x78; zeros(UInt8, 32); 0x00]
+    expansions = [(1, characteristic), (2, UInt8[1, 2, 3]), (1, characteristic)]
+    bytes = fixture114(little, bounds114; expansions)
+    @test Tables.getcolumn(load114(bytes), :b) == [-127, -13, 0, 100]
+    # All reported lengths are in file order, not host order.
+    for n in (0, 66)
+        @test_throws ArgumentError load114(fixture114(little, bounds114;
+            expansions=[(1, zeros(UInt8, n))]))
+    end
+    for n in (-1, 1_000_000, 156)
+        bad = copy(bytes)
+        # 156 would swallow the following records and enter the data.
+        bad[1108:1111] = reinterpret(UInt8, [little ? htol(Int32(n)) : hton(Int32(n))])
+        @test_throws ArgumentError load114(bad)
+    end
+    bytes[end-76] = 0x01 # Last byte of the five-zero terminator
+    @test_throws ArgumentError load114(bytes)
+end
+
+@testset "Malformed and unsupported files" begin
+    base = fixture114(true, bounds114)
+    @test length(base) == 1111 + 4 * 19
+    for n in (0, 1, 108, 109, 279, 536, 1105, 1106, 1110, 1111, length(base)-1)
+        @test_throws ArgumentError load114(base[1:n])
+    end
+    for (i, x) in ((1, 113), (1, 115), (2, 3), (3, 2), (4, 1),
+                   (5, 0), (6, 255), (10, 128), (10, 127), (109, 1),
+                   (110, 0), (110, 244), (110, 250), (115, 0), (148, 0x62),
+                   (280, 6), (282, 1), (1108, 1))
+        bad = copy(base)
+        bad[i] = x
+        @test_throws ArgumentError load114(bad)
+    end
+    for field in (11:91, 115:147, 292:340, 537:569, 702:782)
+        bad = copy(base)
+        bad[field] .= 0x41
+        @test_throws ArgumentError load114(bad)
+    end
+    # Preserve legacy label bytes; no implicit transcoding.
+    base[11] = 0xe9
+    @test codeunits(load114(base).label)[1] == 0xe9
+    for (code, x) in ((0xfb, 0x80), (0xfc, 0x8000), (0xfd, 0x80000000),
+                      (0xfe, -floatmax(Float32)), (0xfe, Inf32), (0xfe, NaN32),
+                      (0xff, Inf), (0xff, -Inf), (0xff, NaN))
+        @test_throws ArgumentError load114(fixture114(false, [(x,)]; names=["x"], codes=[code]))
+    end
+end
