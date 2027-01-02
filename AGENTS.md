@@ -18,9 +18,13 @@ Prefer long-term architectural quality over short-term implementation
 convenience. Avoid premature abstractions. Establish performance claims
 through reproducible measurements.
 
-Use a separate, scoped issue for each implementation task. Roadmap issues
-are maintainer-only. Never create, edit or comment on them, or mention or
-link them in drafts, issues, PRs, comments, reviews or commits.
+Use a separate, scoped issue for each implementation task. GitHub issue #1
+is the maintainer's roadmap. Agents may read it to understand future plans
+and the priorities of the current development stage. It does not authorize
+work or expand the scope of an assigned task.
+
+Roadmap issues are maintainer-only. Never create, edit or comment on them,
+or mention or link them in drafts, issues, PRs, comments, reviews or commits.
 
 ## Design
 
@@ -49,6 +53,12 @@ link them in drafts, issues, PRs, comments, reviews or commits.
   distinctions among missing values, labels, encodings, dates and formats or
   document and test any intentional loss.
 
+## Julia Comment Style
+
+- Omit trailing periods from `#` comments, including inline comments. Prefer
+  one sentence per comment line.
+- Use normal sentence punctuation, including periods, in docstring paragraphs.
+
 ## Evidence and Tests
 
 - Check prior findings against official documentation and controlled tests
@@ -70,6 +80,10 @@ link them in drafts, issues, PRs, comments, reviews or commits.
 
 ## Repository Boundaries
 
+- The repository-root `README.md` is maintainer-only. Agents may read it but
+  must never modify it, directly or through tooling, or stage or commit changes
+  to it. Suggest updates to the maintainer instead. This restriction does not
+  apply to nested README files.
 - Track all issues, PRs and review in junyuan-chen/StatFormats.jl. Keep package
   code, docs, CI and permanent tests here. Use the assigned PR branch for
   package commits. Leave main, merges, releases and issue closure to the
