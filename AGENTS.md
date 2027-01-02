@@ -18,8 +18,9 @@ Prefer long-term architectural quality over short-term implementation
 convenience. Avoid premature abstractions. Establish performance claims
 through reproducible measurements.
 
-For the development sequence, see the Roadmap (GitHub issue #1).
-Use a separate, scoped issue for each implementation task.
+Use a separate, scoped issue for each implementation task. Roadmap issues
+are maintainer-only. Never create, edit or comment on them, or mention or
+link them in drafts, issues, PRs, comments, reviews or commits.
 
 ## Design
 
