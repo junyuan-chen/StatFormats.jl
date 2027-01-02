@@ -1,0 +1,7 @@
+name = "StatFormats"
+uuid = "d17abdb0-e5b7-4101-a6f2-db8a03cab9b2"
+version = "0.1.0"
+authors = ["Junyuan Chen <norman.chen.git@gmail.com>"]
+
+[compat]
+julia = "1.10"
