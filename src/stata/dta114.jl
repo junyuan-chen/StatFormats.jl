@@ -5,7 +5,7 @@ const DTA114_TYPES = (Int8, Int16, Int32, Float32, Float64)
 _dta_error(message) = throw(ArgumentError("Stata .dta: $message"))
 _ordered(x, little) = little ? ltoh(x) : ntoh(x)
 
-# Fixed-width metadata fields can contain arbitrary bytes after the first NUL.
+# Fixed-width metadata fields can contain arbitrary bytes after the first NUL
 function _field(bytes, start, width)
     for i in start:start+width-1
         bytes[i] == 0 && return String(@view bytes[start:i-1])
@@ -31,7 +31,7 @@ function _check_sort(io, n, little)
 end
 
 # The limit excludes all observation bytes. Even an unknown expansion must
-# leave room for another five-byte header (possibly the terminator).
+# leave room for another five-byte header (possibly the terminator)
 function _skip_expansions(io, little, limit)
     while true
         limit - position(io) >= 5 || _dta_error("truncated expansion or data")
@@ -47,13 +47,13 @@ function _skip_expansions(io, little, limit)
     end
 end
 
-# The file minimum for double is -floatmax(Float64), NOT -_stata_max(Float64).
+# The file minimum for double is -floatmax(Float64), NOT -_stata_max(Float64)
 _invalid_stata(x::Signed) = x == typemin(typeof(x))
 _invalid_stata(x::Float32) = !isfinite(x) | (x < -_stata_max(Float32))
 _invalid_stata(x::Float64) = !isfinite(x)
 
-# Reduce over contiguous, host-order values rather than the strided input.
-# A missing value must never short-circuit validation of the rest of the slice.
+# Reduce over contiguous, host-order values rather than the strided input
+# A missing value must never short-circuit validation of the rest of the slice
 function _scan(data::Vector{T}, lo::Int, hi::Int) where T
     @boundscheck checkbounds(data, lo:hi)
     invalid = false
@@ -69,7 +69,7 @@ end
 
 function _unpack!(col::StataColumn{T}, bytes::Vector{UInt8}, offset::Int,
                   stride::Int, done::Int, rows::Int, little) where T
-    # Check the entire strided region before the unaligned loads.
+    # Check the entire strided region before the unaligned loads
     stride >= sizeof(T) && 0 <= offset <= stride - sizeof(T) && rows > 0 &&
         Base.checked_mul(rows, stride) <= length(bytes) || _dta_error("invalid row layout")
     0 <= done <= length(col) - rows || _dta_error("invalid column bounds")
@@ -80,14 +80,14 @@ function _unpack!(col::StataColumn{T}, bytes::Vector{UInt8}, offset::Int,
             col.data[done+i] = x
         end
     end
-    # The destination bounds above also cover this freshly written slice.
+    # The destination bounds above also cover this freshly written slice
     found = @inbounds _scan(col.data, done+1, done+rows)
     return sizeof(T), found
 end
 
 function _read_rows!(io, columns, nobs, stride, little)
-    # Revisit each packed row once per column while the block is cache-hot.
-    # Dispatch on storage once per column per block, never per cell.
+    # Revisit each packed row once per column while the block is cache-hot
+    # Dispatch on storage once per column per block, never per cell
     block = min(nobs, max(1, (128 * 1024) ÷ stride))
     bytes = Vector{UInt8}(undef, block * stride)
     hasmissing = fill(false, length(columns))
@@ -119,8 +119,8 @@ function _read_dta114(io)
     nvar = Int(_ordered(read(io, Int16), little))
     nobs = Int(_ordered(read(io, Int32), little))
     nvar > 0 && nobs >= 0 || _dta_error("invalid dimensions")
-    # 109-byte header, descriptors and variable labels, expansion terminator.
-    # nvar is a positive Int16 so the descriptor size and stride fit even Int32.
+    # 109-byte header, descriptors and variable labels, expansion terminator
+    # nvar is a positive Int16 so the descriptor size and stride fit even Int32
     filesize >= 111 + 199 * nvar + 5 || _dta_error("truncated descriptors")
     label = _field(read!(io, Vector{UInt8}(undef, 81)), 1, 81)
     read!(io, Vector{UInt8}(undef, 18))[end] == 0 || _dta_error("invalid timestamp")
@@ -143,7 +143,7 @@ function _read_dta114(io)
     end
     _check_sort(io, nvar, little)
     formats = _fields(io, nvar, 49)
-    _fields(io, nvar, 33) # Check value-label references but do not apply them.
+    _fields(io, nvar, 33) # Check value-label references but do not apply them
     labels = _fields(io, nvar, 81)
     _skip_expansions(io, little, filesize - data_size)
 

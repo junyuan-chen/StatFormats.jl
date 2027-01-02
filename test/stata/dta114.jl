@@ -1,7 +1,7 @@
 using DataFrames, Tables
 
-# Independent wire words, including the documented on-disk double minimum.
-# No timestamp, unspecified padding or binary files from an external writer.
+# Independent wire words, including the documented on-disk double minimum
+# No timestamp, unspecified padding or binary files from an external writer
 const bounds114 = [
     (0x81, 0x8001, 0x80000001, 0xfeffffff, 0xffefffffffffffff),
     (0xf3, 0x3039, 0xf8a432eb, 0xbfa00000, 0x3ff0000000000001),
@@ -166,7 +166,7 @@ end
         push!(rows, (101+k, 32741+k, 2147483621+k, 0x7f000000 + (k << 11),
                      0x7fe0000000000000 + (Int64(k) << 40)))
     end
-    # Unnamed finite values between .a and .b, and beyond .z.
+    # Unnamed finite values between .a and .b, and beyond .z
     push!(rows, (101, 32741, 2147483621, 0x7f000801, 0x7fe0010000000001),
                 (127, 32767, 2147483647, 0x7f7fffff, 0x7fefffffffffffff))
     tagged = load114(fixture114(little, rows))
@@ -225,7 +225,7 @@ end
 
 @testset "Missing flags across blocks, little=$little" for little in (true, false)
     # Two full blocks of 19-byte rows and a partial final block. Only the
-    # first row has missing b/f, only the last has missing l/d, and i is clean.
+    # first row has missing b/f, only the last has missing l/d, and i is clean
     rows = fill(bounds114[3], 14001)
     rows[1] = (0x65, 0x0001, 0x00000000, 0x7f000801, 0x0000000000000000)
     rows[end] = (0x00, 0x0002, 0x7fffffff, 0x00000000, 0x7fefffffffffffff)
@@ -238,7 +238,7 @@ end
     @test ismissing(first(Tables.rows(t)).f)
     @test ismissing(first(Iterators.drop(Tables.rows(t), length(rows)-1)).l)
 
-    # Clean Tables columns alias storage. Default DataFrame copies do not.
+    # Clean Tables columns alias storage. Default DataFrame copies do not
     Tables.getcolumn(t, :i)[1] = 3
     @test t.columns[2][1] == 3 && df.i[1] == 1
     df.i[1] = 4
@@ -255,7 +255,7 @@ end
 @testset "Invalid after missing, little=$little" for little in (true, false)
     rows = fill(bounds114[3], 14001)
     rows[1] = (0x65, 0x7fe5, 0x7fffffe5, 0x7f000801, 0x7fefffffffffffff)
-    # One bad word in the same block or in the partial final block.
+    # One bad word in the same block or in the partial final block
     for (j, word) in ((1, 0x80), (2, 0x8000), (3, 0x80000000),
                       (4, 0xff7fffff), (4, 0x7f800000), (4, 0x7fc00000),
                       (5, 0xfff0000000000000), (5, 0x7ff8000000000000))
@@ -281,7 +281,7 @@ end
     @test Tables.getcolumn(b, :label) == 1:14001
     @test Tables.getcolumn(b, :y) == -1:-1:-14001
 
-    # Refuse inconsistent internal ranges before entering the packed load loop.
+    # Refuse inconsistent internal ranges before entering the packed load loop
     col = b.columns[1]
     bytes = zeros(UInt8, 8)
     @test_throws ArgumentError StatFormats._unpack!(col, bytes, 1, 8, 0, 1, true)
@@ -296,14 +296,14 @@ end
     expansions = [(1, characteristic), (2, UInt8[1, 2, 3]), (1, characteristic)]
     bytes = fixture114(little, bounds114; expansions)
     @test Tables.getcolumn(load114(bytes), :b) == [-127, -13, 0, 100]
-    # All reported lengths are in file order, not host order.
+    # All reported lengths are in file order, not host order
     for n in (0, 66)
         @test_throws ArgumentError load114(fixture114(little, bounds114;
             expansions=[(1, zeros(UInt8, n))]))
     end
     for n in (-1, 1_000_000, 156)
         bad = copy(bytes)
-        # 156 would swallow the following records and enter the data.
+        # 156 would swallow the following records and enter the data
         bad[1108:1111] = reinterpret(UInt8, [little ? htol(Int32(n)) : hton(Int32(n))])
         @test_throws ArgumentError load114(bad)
     end
@@ -330,7 +330,7 @@ end
         bad[field] .= 0x41
         @test_throws ArgumentError load114(bad)
     end
-    # Preserve legacy label bytes; no implicit transcoding.
+    # Preserve legacy label bytes; no implicit transcoding
     base[11] = 0xe9
     @test codeunits(load114(base).label)[1] == 0xe9
     for (code, x) in ((0xfb, 0x80), (0xfc, 0x8000), (0xfd, 0x80000000),

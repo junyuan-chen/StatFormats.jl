@@ -1,5 +1,5 @@
 # Release 114, §4. The positive range above the maximum is reserved for
-# missing values. In particular the floating-point codes are NOT contiguous.
+# missing values. In particular the floating-point codes are NOT contiguous
 _stata_max(::Type{Int8}) = Int8(100)
 _stata_max(::Type{Int16}) = Int16(32740)
 _stata_max(::Type{Int32}) = Int32(2147483620)
@@ -7,7 +7,7 @@ _stata_max(::Type{Float32}) = reinterpret(Float32, 0x7effffff)
 _stata_max(::Type{Float64}) = reinterpret(Float64, 0x7fdfffffffffffff)
 _stata_missing(x::T) where T = x > _stata_max(T)
 
-# Keep the on-disk width without a validity array or a missing-value prescan.
+# Keep the on-disk width without a validity array or a missing-value prescan
 struct StataColumn{T} <: AbstractVector{Union{Missing,T}}
     data::Vector{T}
 end
@@ -72,7 +72,7 @@ function Tables.schema(t::StataTable)
 end
 
 # Tables treats a stored schema as too wide for named rows. Specialize only
-# on explicit conversion, using references to the exposed columns.
+# on explicit conversion, using references to the exposed columns
 function Tables.namedtupleiterator(t::StataTable)
     length(t.columns) <= 1024 || throw(ArgumentError(
         "NamedTuple rows support at most 1024 columns; use Tables.rows(table) instead"))
