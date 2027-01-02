@@ -1,5 +1,6 @@
-# Release 114, §4. The positive range above the maximum is reserved for
-# missing values. In particular the floating-point codes are NOT contiguous
+# Release 114, §4
+# The positive range above the maximum is reserved for missing values
+# In particular the floating-point codes are NOT contiguous
 _stata_max(::Type{Int8}) = Int8(100)
 _stata_max(::Type{Int16}) = Int16(32740)
 _stata_max(::Type{Int32}) = Int32(2147483620)
@@ -71,8 +72,8 @@ function Tables.schema(t::StataTable)
     return Tables.Schema(t.names, types; stored=true)
 end
 
-# Tables treats a stored schema as too wide for named rows. Specialize only
-# on explicit conversion, using references to the exposed columns
+# Tables treats a stored schema as too wide for named rows
+# Specialize only on explicit conversion, using references to the exposed columns
 function Tables.namedtupleiterator(t::StataTable)
     length(t.columns) <= 1024 || throw(ArgumentError(
         "NamedTuple rows support at most 1024 columns; use Tables.rows(table) instead"))
