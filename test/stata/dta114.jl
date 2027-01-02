@@ -112,6 +112,22 @@ function checkcolumns114(t, flags)
     return df
 end
 
+function checknamedrows114(t, expected)
+    R = NamedTuple{(:b, :i, :l, :f, :d), Tuple{map(eltype, expected)...}}
+    rows = R[R(row) for row in zip(expected...)]
+    it = Tables.namedtupleiterator(t)
+    @test eltype(it) === R
+    @test length(it) == length(rows)
+    for result in (collect(it), Tables.rowtable(t))
+        @test result isa Vector{R}
+        @test isequal(result, rows)
+    end
+    @test Tuple(Tables.schema(t).types) == fieldtypes(R)
+    for j in eachindex(expected)
+        @test isequal(Tables.getcolumn(t, j), expected[j])
+    end
+end
+
 @testset "Numeric values and metadata, little=$little" for little in (true, false)
     empty_table = load114(fixture114(little, []))
     @test size(empty_table) == (0, 5)
@@ -134,6 +150,8 @@ end
     @test Tables.columns(t) === t
     @test Tables.columnnames(t) == t.names
     checkcolumns114(t, falses(5))
+    checknamedrows114(empty_table, map(empty, expected))
+    checknamedrows114(t, expected)
     for i in eachindex(t.names)
         col = Tables.getcolumn(t, i)
         @test isequal(col, expected[i])
@@ -162,6 +180,47 @@ end
         @test_throws BoundsError col[0]
     end
     @test ismissing(first(Iterators.drop(Tables.rows(tagged), 4)).b)
+end
+
+@testset "Lazy NamedTuple rows with late missings" begin
+    rows = [bounds114[2], (0x65, 0x0002, 0x7fffffff, 0x80000000, 0x7fe0000000000000)]
+    t = load114(fixture114(true, rows))
+    checknamedrows114(t, (Union{Missing,Int8}[-13, missing], Int16[12345, 2],
+                          Union{Missing,Int32}[-123456789, missing], Float32[-1.25, -0.0],
+                          Union{Missing,Float64}[nextfloat(1.0), missing]))
+
+    it = Tables.namedtupleiterator(t)
+    row, state = iterate(it)
+    @test typeof(row) === eltype(it)
+    snapshot = Tables.rowtable(t)
+    Tables.getcolumn(t, :i)[2] = 3
+    @test first(iterate(it, state)).i === Int16(3)
+    @test snapshot[2].i === Int16(2)
+end
+
+@testset "Wide NamedTuple conversion" for n in (1024, 1025)
+    names = string.("x", 1:n)
+    row = collect(Int16, 1:n)
+    row[end] = 32741
+    t = load114(fixture114(true, [row]; names, codes=fill(0xfc, n)))
+    if n == 1024
+        for result in (Tables.namedtupleiterator(t), Tables.rowtable(t))
+            r = only(result)
+            @test collect(keys(r)) == Symbol.(names)
+            @test r.x101 === Int16(101)
+            @test ismissing(r[end])
+        end
+    else
+        @test_throws "Tables.rows" Tables.namedtupleiterator(t)
+        @test_throws "Tables.rows" Tables.rowtable(t)
+    end
+    @test Tables.schema(t).names == Symbol.(names)
+    @test Tables.getcolumn(t, 101) === t.columns[101].data
+    @test ismissing(Tables.getcolumn(only(Tables.rows(t)), n))
+    df = DataFrame(t)
+    @test size(df) == (1, n)
+    @test df.x101 !== Tables.getcolumn(t, 101)
+    @test ismissing(df[1, end])
 end
 
 @testset "Missing flags across blocks, little=$little" for little in (true, false)
