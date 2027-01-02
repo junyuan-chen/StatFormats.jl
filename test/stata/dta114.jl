@@ -57,6 +57,39 @@ function load114(bytes)
     end
 end
 
+struct TestPath114
+    filename::String
+    handles::Vector{IOStream}
+end
+
+function Base.open(path::TestPath114, mode::AbstractString; lock)
+    @test mode == "r" && lock === false
+    io = open(path.filename, mode; lock)
+    push!(path.handles, io)
+    return io
+end
+
+@testset "Local path inputs" begin
+    mktempdir() do dir
+        filename = joinpath(dir, "numeric.dta")
+        path = TestPath114(filename, IOStream[])
+        @test_throws SystemError readstata(path)
+        bytes = fixture114(true, bounds114)
+        write(filename, bytes)
+        expected = @inferred readstata(filename)
+        for input in (SubString(filename), path)
+            t = @inferred readstata(input)
+            @test typeof(t) === typeof(expected) === StataTable
+            @test t.names == expected.names
+            @test isequal(t.columns, expected.columns)
+        end
+        @test !isopen(only(path.handles))
+        write(filename, bytes[1:end-1])
+        @test_throws ArgumentError readstata(path)
+        @test length(path.handles) == 2 && !isopen(last(path.handles))
+    end
+end
+
 @testset "Numeric values and metadata, little=$little" for little in (true, false)
     t = load114(fixture114(little, bounds114; pad=0xff))
     @test t isa StataTable

@@ -143,10 +143,13 @@ function _read_dta114(io)
 end
 
 """
-    readstata(path::AbstractString) -> StataTable
+    readstata(path) -> StataTable
 
-Read a numeric Stata release 114 file in either byte order. Ordinary and
-tagged missing values become `missing`. Formats are retained as metadata,
-not applied. String columns and other releases are unsupported.
+Read a numeric Stata release 114 file in either byte order. Pass a string
+or a local path object such as `FilePathsBase.Path` that supports
+`open(f, path, "r"; lock=false)`.
+
+Ordinary and tagged missing values become `missing`. Formats are retained
+as metadata, not applied. String columns and other releases are unsupported.
 """
-readstata(path::AbstractString) = open(_read_dta114, path, "r"; lock=false)
+readstata(path) = open(_read_dta114, path, "r"; lock=false)

@@ -20,6 +20,9 @@ using DataFrames               # optional
 df = DataFrame(t)
 ```
 
+`readstata` accepts strings and local path objects such as
+`FilePathsBase.Path("example.dta")` directly. FilePathsBase is optional.
+
 `StataTable` stores materialized, read-only columns in file order. Each
 column has element type `Union{Missing,T}`, including when no values are
 missing. For `:byte`, `:int`, `:long`, `:float` and `:double`, `T` is
